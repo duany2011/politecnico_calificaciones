@@ -1,6 +1,12 @@
 
 import re
+from io import BytesIO
+from types import SimpleNamespace
+from unittest.mock import Mock
+
 from app.models import User, StudentProfile, TeacherProfile, PersonDetails
+from app.photo_storage import blob
+from PIL import Image
 from werkzeug.security import check_password_hash
 
 def token(client, path):
@@ -45,3 +51,43 @@ def test_duplicate_rolls_back(client, app):
 def test_student_cannot_access_people(client):
     login(client, "student")
     assert client.get("/people/students").status_code == 403
+
+
+def test_photo_blob_access_requires_authorization(client, app, monkeypatch):
+    app.config["PHOTO_STORAGE"] = "blob"
+    put = Mock()
+    get = Mock()
+    monkeypatch.setattr(blob, "put_blob", put)
+    monkeypatch.setattr(blob, "get_blob", get)
+    image = BytesIO()
+    Image.new("RGB", (16, 16)).save(image, "PNG")
+    image.seek(0)
+
+    login(client)
+    path = "/people/students/new"
+    response = client.post(path, data={
+        "csrf_token": token(client, path), "existing_user_id": "0",
+        "full_name": "Estudiante Foto", "code": "MAT-FOTO",
+        "email": "foto@example.com", "username": "ficha_foto",
+        "password": "ClaveSegura123!", "photo": (image, "foto.png"),
+    })
+    assert response.status_code == 302
+    with app.app_context():
+        user_id = User.query.filter_by(username="ficha_foto").one().id
+        filename = PersonDetails.query.filter_by(user_id=user_id).one().photo_filename
+    pathname = f"profile_photos/{filename}"
+    jpeg = put.call_args.args[1]
+    put.assert_called_once_with(pathname, jpeg, access="private", content_type="image/jpeg")
+    assert Image.open(BytesIO(jpeg)).format == "JPEG"
+    get.return_value = SimpleNamespace(body=jpeg)
+
+    photo_path = f"/people/photos/{user_id}"
+    with app.test_client() as student_client:
+        login(student_client, "student")
+        assert student_client.get(photo_path).status_code == 403
+    get.assert_not_called()
+
+    response = client.get(photo_path)
+    assert response.data == jpeg
+    assert "no-store" in response.headers["Cache-Control"]
+    get.assert_called_once_with(pathname, access="private")

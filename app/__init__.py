@@ -1,6 +1,4 @@
-import os
 from pathlib import Path
-from datetime import timedelta
 
 import click
 from dotenv import load_dotenv
@@ -11,6 +9,8 @@ from flask_wtf.csrf import CSRFProtect
 from sqlalchemy import inspect
 from werkzeug.security import generate_password_hash
 
+from app.config import configure
+
 db = SQLAlchemy()
 login_manager = LoginManager()
 csrf = CSRFProtect()
@@ -18,25 +18,13 @@ csrf = CSRFProtect()
 
 def create_app(test_config=None):
     load_dotenv()
-    app = Flask(__name__, instance_relative_config=True)
-    Path(app.instance_path).mkdir(parents=True, exist_ok=True)
-    secret = os.getenv("SECRET_KEY", "")
-    if test_config is None and (len(secret) < 32 or secret == "REEMPLAZAR_CON_CLAVE_ALEATORIA"):
-        raise RuntimeError("Configura SECRET_KEY en .env con al menos 32 caracteres aleatorios.")
-    app.config.update(
-        SECRET_KEY=secret,
-        SQLALCHEMY_DATABASE_URI=os.getenv("DATABASE_URL") or
-            "sqlite:///" + str(Path(app.instance_path) / "calificaciones.db").replace("\\", "/"),
-        SQLALCHEMY_TRACK_MODIFICATIONS=False,
-        SESSION_COOKIE_HTTPONLY=True,
-        SESSION_COOKIE_SAMESITE="Lax",
-        SESSION_COOKIE_SECURE=os.getenv("SESSION_COOKIE_SECURE", "0") == "1",
-        PERMANENT_SESSION_LIFETIME=timedelta(hours=2),
-        WTF_CSRF_TIME_LIMIT=3600,
-        MAX_CONTENT_LENGTH=2 * 1024 * 1024,
+    app = Flask(
+        __name__,
+        instance_relative_config=True,
+        static_folder=Path(__file__).resolve().parent.parent / "public" / "static",
+        static_url_path="/static",
     )
-    if test_config:
-        app.config.update(test_config)
+    configure(app, test_config)
     db.init_app(app)
     login_manager.init_app(app)
     csrf.init_app(app)

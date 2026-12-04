@@ -1,0 +1,28 @@
+[project]
+name = "politecnico-calificaciones"
+version = "0.1.0"
+requires-python = "==3.12.*"
+dependencies = [
+    "Flask>=3.1,<4",
+    "Flask-Login>=0.6.3,<0.7",
+    "Flask-SQLAlchemy>=3.1.1,<4",
+    "Flask-WTF>=1.2,<2",
+    "email-validator>=2.3,<3",
+    "Pillow>=12,<13",
+    "psycopg[binary]>=3.2,<4",
+    "python-dotenv>=1.1,<2",
+    "SQLAlchemy>=2.0,<2.1",
+    "vercel-blob>=0.5,<1",
+]
+
+[dependency-groups]
+dev = [
+    "alembic>=1.15,<2",
+    "pytest>=8,<10",
+]
+
+[tool.vercel]
+entrypoint = "wsgi:app"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

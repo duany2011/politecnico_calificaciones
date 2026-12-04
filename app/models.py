@@ -279,7 +279,7 @@ class TechnicalRAMark(db.Model):
         db.UniqueConstraint("ra_id", "enrollment_id", "attempt", name="uq_ra_enrollment_attempt"),
         db.CheckConstraint("attempt BETWEEN 1 AND 4", name="valid_ra_attempt"),
         db.CheckConstraint("period_number BETWEEN 1 AND 4", name="valid_ra_period"),
-        db.CheckConstraint("(score IS NULL AND is_nc = 1) OR (score BETWEEN 0 AND 100 AND is_nc = 0)",
+        db.CheckConstraint("(score IS NULL AND is_nc IS TRUE) OR (score BETWEEN 0 AND 100 AND is_nc IS FALSE)",
                            name="valid_ra_mark"),
     )
 

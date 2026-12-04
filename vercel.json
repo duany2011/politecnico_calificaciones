@@ -1,0 +1,10 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "flask",
+  "functions": {
+    "wsgi.py": {
+      "includeFiles": "{app/templates/**/*.html,app/data/**/*.json,public/static/pwa/*.webmanifest,public/static/pwa/sw.js}",
+      "excludeFiles": "{instance/**,listados/**,respaldos_*/**,pwa_archivos/**,tutores_payload/**,tests/**,scripts/**,migrations/**,assets/**,**/*.bak*,**/*.backup*,**/*.respaldo*,**/*.zip,**/*.db*,**/*.sqlite*,.env*}"
+    }
+  }
+}

@@ -1,61 +1,60 @@
-# Sistema de Gestión de Calificaciones — Etapa 1
+# Sistema de Gestión de Calificaciones
 
 Politécnico Profesor Plinio Martínez, Santiago, República Dominicana.
 
-## Requisitos
-Windows 10/11 y Python 3.11 o superior. Conexión a Internet para instalar dependencias y cargar Bootstrap CDN.
+Usa Python 3.12 y [uv](https://docs.astral.sh/uv/getting-started/installation/). En PowerShell, desde la raíz del proyecto:
 
-## Instalación (PowerShell)
 ```powershell
-cd politecnico_calificaciones
-py -m venv .venv
-.\.venv\Scripts\Activate.ps1
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-```
-Si PowerShell bloquea la activación, se puede ejecutar todo con `.\.venv\Scripts\python.exe` en lugar de `py` sin activar el entorno. Si `py` no existe, usar `python`.
-
-## Configuración de clave secreta
-Crea `.env` copiando `.env.example`:
-```powershell
-Copy-Item .env.example .env
-```
-Genera una clave con:
-```powershell
-py -c "import secrets; print(secrets.token_hex(32))"
-```
-Pega el resultado en `SECRET_KEY=` dentro de `.env`. No compartas ni subas `.env` a repositorios.
-
-## Crear tablas y primer administrador
-```powershell
-.\.venv\Scripts\python.exe -m flask --app run.py init-db
-.\.venv\Scripts\python.exe -m flask --app run.py create-admin
-```
-El segundo comando solicitará usuario, nombre, correo y contraseña dos veces. No aparecerá la contraseña en pantalla. La contraseña debe tener al menos 8 caracteres. No se crea ninguna cuenta por defecto.
-
-## Ejecutar
-```powershell
-.\.venv\Scripts\python.exe run.py
-```
-Abre http://127.0.0.1:5000/ en el navegador. Inicia sesión con el administrador recién creado.
-
-## Pruebas
-```powershell
-.\.venv\Scripts\python.exe -m pytest -q
+uv sync --locked
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+uv run python -c "import secrets; print(secrets.token_hex(32))"
 ```
 
-## Estructura
-- `app/__init__.py`: configuración, extensiones y comandos CLI.
-- `app/models.py`: usuarios y roles.
-- `app/auth.py`: inicio/cierre de sesión.
-- `app/main.py`: panel y protección de rutas.
-- `app/templates/`: HTML y Bootstrap.
-- `app/static/`: CSS y futuros recursos institucionales.
-- `tests/`: pruebas de autenticación y base de datos.
-- `instance/calificaciones.db`: base de datos local (se crea al inicializar).
+Guarda la clave generada en `SECRET_KEY` dentro de `.env` si aún no hay una válida. En local, la base predeterminada es `instance/calificaciones.db` y las fotos se guardan en `instance/profile_photos/`.
 
-## Protección de datos
-No ejecutar `drop_all()` ni borrar el directorio `instance`. `init-db` crea tablas faltantes, pero NO es un sistema de migraciones; los cambios de esquema posteriores deben hacerse con migraciones versionadas y respaldos. Para producción: HTTPS, `SESSION_COOKIE_SECURE=1`, PostgreSQL, limitación de intentos de login, auditoría, gestión de secretos y servidor WSGI. El servidor de `run.py` es solo para desarrollo local.
+Para una base local **nueva**:
 
-## Estado
-Etapa 1: inicio de sesión, usuario administrador inicial y estructura de base de datos.
-Etapas 2 a 7: pendientes. No hay gestión de notas todavía.
+```powershell
+uv run flask --app run init-db
+uv run flask --app run create-admin
+```
+
+El segundo comando pide las credenciales de forma interactiva. Inicia la aplicación con `uv run python run.py` y abre <http://127.0.0.1:5000/>. Ejecuta las pruebas con `uv run pytest -q`.
+
+- `app/` contiene los módulos de Flask, los modelos, las plantillas y el catálogo de boletines.
+- `public/static/` contiene los recursos públicos. Flask los sirve en local y Vercel los sirve por CDN.
+- `migrations/` contiene las revisiones Alembic para PostgreSQL.
+- `wsgi.py` es el punto de entrada de Vercel.
+
+## Ensayo de migración a PostgreSQL
+
+Usa una base PostgreSQL vacía de prueba y su **conexión directa** en la variable de proceso `MIGRATION_DATABASE_URL`. Conserva la copia de SQLite en un lugar privado. El ejemplo usa `instance/`, que está excluido de Git y Vercel.
+
+```powershell
+uv run python -m scripts.migrar_sqlite_postgres snapshot instance/calificaciones.db instance/ensayo.db
+uv run alembic upgrade head
+uv run alembic check
+uv run python -m scripts.migrar_sqlite_postgres importar instance/ensayo.db
+uv run python -m scripts.migrar_sqlite_postgres importar instance/ensayo.db --aplicar
+```
+
+El comando sin `--aplicar` comprueba la carga y la revierte. Con esa opción guarda los registros tras verificar sus valores y reajustar las secuencias. La importación rechaza bases que ya tienen registros. Para arrancar Flask sobre la base de ensayo, usa esa URL en `DATABASE_URL` en la sesión local.
+
+Para ejecutar la suite sobre PostgreSQL, configura `PLINIO_TEST_DATABASE_URL` con otra base de pruebas y ejecuta `uv run pytest -q`. La suite crea y elimina esquemas de prueba independientes. El comando heredado `migrate-enrollment-order` se prueba en SQLite.
+
+Para trasladar datos en producción, detén primero las escrituras en SQLite y toma una copia final. Conserva el respaldo y repite el procedimiento sobre el destino definitivo. Si existen fotografías, copia también sus archivos al almacenamiento privado bajo `profile_photos/<nombre>`, conservando el nombre registrado en cada ficha.
+
+## Vista previa en Vercel
+
+Para la primera vista previa, usa Vercel CLI desde la raíz con el preset Flask. La lista de inclusión en `.vercelignore` excluye la base local, el listado CSV y los respaldos. Si configuras un despliegue por Git, usa un repositorio de despliegue que contenga solo código y recursos públicos, ya que el repositorio de trabajo tiene archivos de respaldo versionados.
+
+Configura por separado el entorno de vista previa y producción:
+
+| Variable o servicio | Configuración |
+| --- | --- |
+| `PLINIO_HOSTED` | `1` |
+| `SECRET_KEY` | Secreto aleatorio distinto por entorno |
+| `DATABASE_URL` | URL PostgreSQL del pooler con TLS. Incluye `sslmode=require` o una verificación más estricta |
+| Vercel Blob | Conecta un almacén privado distinto por entorno. El SDK utiliza las credenciales asignadas al proyecto |
+
+Aplica Alembic desde una sesión administrativa antes de usar la app. Crea un administrador de prueba mediante `uv run flask --app wsgi create-admin` con `DATABASE_URL` apuntando a la base de vista previa. Usa datos ficticios allí y verifica acceso por roles, escrituras, boletines, PWA y fotos. Mantén el respaldo de la base y de las fotos en producción.

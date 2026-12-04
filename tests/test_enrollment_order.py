@@ -31,6 +31,9 @@ def test_order_unique_per_section_and_nullable(app):
 
 
 def test_migration_command_idempotent(app):
+    with app.app_context():
+        if db.engine.dialect.name != "sqlite":
+            pytest.skip("Comando exclusivo de SQLite.")
     runner = app.test_cli_runner()
     result = runner.invoke(args=["migrate-enrollment-order"])
     assert result.exit_code == 0, result.output

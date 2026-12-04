@@ -1,0 +1,12 @@
+/*
+!/app/
+!/public/
+!/wsgi.py
+!/pyproject.toml
+!/uv.lock
+!/vercel.json
+!/.vercelignore
+**/*.bak*
+**/*.backup*
+**/*.respaldo*
+**/__pycache__/

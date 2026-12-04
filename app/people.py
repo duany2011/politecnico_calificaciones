@@ -1,12 +1,11 @@
 
 from datetime import date
-from pathlib import Path
 from uuid import uuid4
 from io import BytesIO
 from PIL import Image, UnidentifiedImageError
 from functools import wraps
 
-from flask import Blueprint, abort, flash, redirect, render_template, request, url_for, current_app, send_from_directory
+from flask import Blueprint, abort, flash, redirect, render_template, request, url_for, current_app, send_file
 from flask_login import current_user, login_required
 from flask_wtf import FlaskForm
 from flask_wtf.file import FileField
@@ -19,6 +18,7 @@ from wtforms.validators import DataRequired, Email, Length, Optional
 from app import db
 from app.models import READ_ONLY_ROLES
 from app.models import PersonDetails, StudentProfile, TeacherProfile, User, Enrollment, TeachingAssignment, Section, Grade, SchoolYear, Course
+from app.photo_storage import PhotoStorageError, read_photo, store_photo
 
 people_bp = Blueprint("people", __name__, url_prefix="/people")
 
@@ -104,10 +104,15 @@ def save_photo(details, form):
     except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError):
         form.photo.errors.append("Imagen inválida. Utiliza JPG, PNG o WebP.")
         return False
-    folder = Path(current_app.instance_path) / "profile_photos"
-    folder.mkdir(parents=True, exist_ok=True)
     filename = uuid4().hex + ".jpg"
-    im.save(folder / filename, "JPEG", quality=85)
+    content = BytesIO()
+    im.save(content, "JPEG", quality=85)
+    try:
+        store_photo(filename, content.getvalue())
+    except PhotoStorageError:
+        current_app.logger.warning("No se pudo guardar una foto de perfil.")
+        form.photo.errors.append("No se pudo guardar la fotografía. Inténtalo de nuevo.")
+        return False
     details.photo_filename = filename
     return True
 
@@ -117,8 +122,14 @@ def photo(user_id):
     details = db.session.query(PersonDetails).filter_by(user_id=user_id).first_or_404()
     if not details.photo_filename:
         abort(404)
-    return send_from_directory(Path(current_app.instance_path) / "profile_photos",
-                               details.photo_filename, mimetype="image/jpeg")
+    try:
+        content = read_photo(details.photo_filename)
+    except FileNotFoundError:
+        abort(404)
+    except PhotoStorageError:
+        current_app.logger.warning("No se pudo leer una foto de perfil.")
+        abort(503)
+    return send_file(BytesIO(content), mimetype="image/jpeg")
 
 def fill_details(details, form):
     for name in DETAIL_FIELDS:
