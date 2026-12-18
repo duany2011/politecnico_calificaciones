@@ -27,6 +27,7 @@ def switch_user(client, username):
 def test_official_column_locks_and_partial_grade_updates(client, app):
     assignment_id, enrollment_id, _, _ = setup(app)
     url = f"/grading/official/{assignment_id}"
+    correction_url = f"{url}?correccion=1"
     p1 = f"n_{enrollment_id}_1_1_P"
     rp1 = f"n_{enrollment_id}_1_1_RP"
     p2 = f"n_{enrollment_id}_1_2_P"
@@ -57,15 +58,30 @@ def test_official_column_locks_and_partial_grade_updates(client, app):
         response = client.post(url, data={"csrf_token": token, p1: forged, p2: "99"},
                                follow_redirects=True)
         assert "columna bloqueada" in response.text
+    assert "Activar modo de corrección" not in client.get(correction_url).text
+    assert "columna bloqueada" in client.post(
+        correction_url, data={"csrf_token": token, p1: "66"}, follow_redirects=True,
+    ).text
     with app.app_context():
         grades = {(row.period_number, row.kind): row.score for row in OfficialGrade.query.all()}
         assert grades == {(1, "P"): Decimal(65), (1, "RP"): Decimal(78), (2, "P"): Decimal(81)}
         assert OfficialGradeAudit.query.count() == 3
 
     switch_user(client, "admin")
-    assert "1 cambio(s)" in client.post(
-        url, data={"csrf_token": csrf(client, url), p1: "67"}, follow_redirects=True,
+    disabled_p1 = rf'<input[^>]+disabled[^>]+name="{p1}"'
+    regular = client.get(url).text
+    assert re.search(disabled_p1, regular)
+    assert "Activar modo de corrección" in regular
+    token = csrf(client, url)
+    assert "columna bloqueada" in client.post(
+        url, data={"csrf_token": token, p1: "66"}, follow_redirects=True,
     ).text
+    correction = client.get(correction_url).text
+    assert not re.search(disabled_p1, correction)
+    assert f'action="{correction_url}"' in correction
+    response = client.post(correction_url, data={"csrf_token": token, p1: "67"}, follow_redirects=True)
+    assert "1 cambio(s)" in response.text
+    assert re.search(disabled_p1, response.text)
     with app.app_context():
         assert OfficialGrade.query.filter_by(period_number=1, kind="P").one().score == 67
 
@@ -101,9 +117,16 @@ def test_policy_is_per_year_and_audited(client, app):
     ).text
 
     switch_user(client, "admin")
+    assert "Guardar calificaciones" not in client.get(url).text
+    correction_url = f"{url}?correccion=1"
+    assert "Guardar calificaciones" in client.get(correction_url).text
+    response = client.post(correction_url, data={"csrf_token": csrf(client, correction_url), field: "74"},
+                           follow_redirects=True)
+    assert "1 cambio(s)" in response.text
+    assert "Guardar calificaciones" not in response.text
     save_policy(client, year_id, ["P1"], previous=GRADE_COLUMNS)
     with app.app_context():
-        assert GradeEntry.query.one().score == 73
+        assert GradeEntry.query.one().score == 74
         assert GradeColumnLock.query.count() == len(GRADE_COLUMNS) - 1
         events = ChangeLog.query.filter_by(entity="Control de calificaciones", record_id=year_id)
         assert events.filter_by(action="Bloqueo").count() == len(GRADE_COLUMNS)
@@ -115,4 +138,4 @@ def test_policy_is_per_year_and_audited(client, app):
     # Una hoja abierta antes del desbloqueo puede omitir el campo deshabilitado.
     client.post(url, data={"csrf_token": csrf(client, url)})
     with app.app_context():
-        assert GradeEntry.query.one().score == 73
+        assert GradeEntry.query.one().score == 74

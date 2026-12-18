@@ -103,13 +103,13 @@ def allowed_assignment(assignment_id):
     return assignment
 
 
-def unavailable_columns(assignment):
-    if current_user.role == "admin":
-        return set()
+def grade_edit_policy(assignment):
     year_id = assignment.section.year_id
     if request.method == "POST":
         synchronize_grade_changes(year_id)
-    return set(locked_grade_columns(year_id))
+    locked = set(locked_grade_columns(year_id))
+    correction_mode = bool(locked) and current_user.role == "admin" and request.args.get("correccion") == "1"
+    return locked, correction_mode
 
 
 def calculate_average(components, entries):
@@ -138,11 +138,12 @@ def sheet(assignment_id):
     assignment = allowed_assignment(assignment_id)
     if assignment.course.kind == "technical":
         return redirect(url_for("grading.technical_sheet", assignment_id=assignment.id))
-    locked = unavailable_columns(assignment)
+    locked, correction_mode = grade_edit_policy(assignment)
     components = (db.session.query(EvaluationComponent)
                   .filter_by(course_id=assignment.course_id)
                   .order_by(EvaluationComponent.position, EvaluationComponent.id).all())
     locked_components = {c.id for c in components if legacy_column_code(c.name) in locked}
+    correction_mode = correction_mode and bool(locked_components)
     enrollments = (db.session.query(Enrollment)
                    .filter_by(section_id=assignment.section_id).order_by(Enrollment.id).all())
     enrollment_ids = [e.id for e in enrollments]
@@ -158,7 +159,7 @@ def sheet(assignment_id):
                 key = f"score_{enrollment.id}_{component.id}"
                 if key not in request.form:
                     continue
-                if component.id in locked_components:
+                if component.id in locked_components and not correction_mode:
                     flash("La hoja contiene una columna bloqueada. Revisa los permisos antes de guardar.", "warning")
                     return redirect(url_for("grading.sheet", assignment_id=assignment.id))
                 raw = request.form[key].strip()
@@ -211,7 +212,8 @@ def sheet(assignment_id):
         rows.append((enrollment, scores, calculate_average(components, scores)))
     return render_template("grading/sheet.html", assignment=assignment,
                            components=components, rows=rows,
-                           locked_components=locked_components,
+                           locked_components=locked_components, correction_mode=correction_mode,
+                           has_locked_columns=bool(locked_components),
                            weight_total=sum(c.weight for c in components))
 
 
@@ -512,7 +514,7 @@ def official_sheet(assignment_id):
     if not (grade_name[:1] in "3456" or grade_name.startswith(
             ("tercero", "tercer", "cuarto", "quinto", "sexto"))):
         abort(404)
-    locked = unavailable_columns(assignment)
+    locked, correction_mode = grade_edit_policy(assignment)
     enrollments = (db.session.query(Enrollment)
                    .filter_by(section_id=assignment.section_id)
                    .order_by(Enrollment.numero_orden.is_(None), Enrollment.numero_orden, Enrollment.id).all())
@@ -533,7 +535,7 @@ def official_sheet(assignment_id):
                 name = f"n_{enrollment.id}_{g}_{period}_{kind}"
                 if name not in request.form:
                     continue
-                if grade_column_code(period, kind) in locked:
+                if grade_column_code(period, kind) in locked and not correction_mode:
                     flash("El registro contiene una columna bloqueada. Revisa los permisos antes de guardar.", "warning")
                     return redirect(url_for("grading.official_sheet", assignment_id=assignment.id))
                 raw = request.form[name].strip()
@@ -602,6 +604,7 @@ def official_sheet(assignment_id):
         assignment_id=assignment.id).first())
     return render_template("grading/official.html", assignment=assignment, rows=rows,
                            legacy_sheet_exists=legacy_sheet_exists, locked=locked,
+                           correction_mode=correction_mode, has_locked_columns=bool(locked),
                            editable_columns=[label for code, label in GRADE_COLUMNS.items() if code not in locked])
 
 @grading_bp.route("/reports")

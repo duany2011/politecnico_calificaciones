@@ -26,7 +26,7 @@ main.container{max-width:none;padding:0!important}
 {% set key = (group, period, kind) %}
 <td{% if code in locked %} class="columna-bloqueada"{% endif %}>
   <input aria-label="{{ label }} de {{ enrollment.student.user.full_name }}" type="text" inputmode="numeric"
-         {% if readonly_mode or code in locked %}disabled{% endif %}
+         {% if readonly_mode or (code in locked and not correction_mode) %}disabled{% endif %}
          pattern="(?:100|[1-9]?[0-9])" maxlength="3" autocomplete="off"
          oninput="if (!/^(?:100|[1-9]?[0-9])?$/.test(this.value)) { this.value = this.dataset.previous; } else { this.dataset.previous = this.value; }"
          data-previous="{{ ('%g'|format(values[key])) if key in values else '' }}"
@@ -45,12 +45,13 @@ main.container{max-width:none;padding:0!important}
   <small>Politécnico Profesor Plinio Martínez · Registro digital basado en el formato MINERD</small>
 </div>
 <div class="alert alert-info no-print">P = período; RP = recuperación pedagógica; PC = promedio del grupo de competencias; CF = calificación final. Deja vacías las casillas pendientes. Los cálculos aparecen al guardar.</div>
-{% if locked and not readonly_mode %}
+{% if locked and not readonly_mode and not correction_mode %}
 <div class="alert alert-secondary no-print">
   {% if editable_columns %}<strong>Columnas habilitadas</strong> · {{ editable_columns|join(', ') }}
   {% else %}La administración ha bloqueado la edición de todas las columnas de este año escolar.{% endif %}
 </div>
 {% endif %}
+{% include "grading/_correction_mode.html" %}
 
 {% if legacy_sheet_exists %}
 <div class="alert alert-warning no-print">
@@ -62,7 +63,7 @@ main.container{max-width:none;padding:0!important}
 {% endif %}
 <!-- REGISTRO_MINERD_ADVERTENCIA_HOJA_ANTERIOR -->
 
-<form method="post">
+<form method="post" action="{{ url_for('grading.official_sheet', assignment_id=assignment.id, correccion=1 if correction_mode else none) }}">
 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 <div class="registro-scroll">
 <table class="registro">
@@ -98,7 +99,7 @@ main.container{max-width:none;padding:0!important}
 </table>
 </div>
 <div class="d-flex gap-2 mt-3 no-print">
-{% if not readonly_mode and editable_columns %}<button class="btn btn-primary" type="submit">Guardar registro</button>{% endif %}
+{% if not readonly_mode and (editable_columns or correction_mode) %}<button class="btn btn-primary" type="submit">Guardar registro</button>{% endif %}
 <button class="btn btn-outline-secondary" type="button" onclick="window.print()">Imprimir</button>
 </div>
 </form>

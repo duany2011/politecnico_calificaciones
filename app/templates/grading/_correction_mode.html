@@ -1,0 +1,11 @@
+{% if current_user.role == 'admin' and has_locked_columns %}
+<div class="alert {{ 'alert-warning' if correction_mode else 'alert-light border' }} d-flex flex-wrap align-items-center gap-2 no-print">
+  {% if correction_mode %}
+  <span>Puedes corregir las notas bloqueadas en esta hoja. Al guardar se cerrará el modo de corrección.</span>
+  <a class="btn btn-sm btn-outline-secondary" href="{{ url_for(request.endpoint, assignment_id=assignment.id) }}">Salir del modo de corrección</a>
+  {% else %}
+  <span>Las columnas bloqueadas están visibles en esta hoja.</span>
+  <a class="btn btn-sm btn-outline-primary" href="{{ url_for(request.endpoint, assignment_id=assignment.id, correccion=1) }}">Activar modo de corrección</a>
+  {% endif %}
+</div>
+{% endif %}

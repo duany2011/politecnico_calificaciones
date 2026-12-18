@@ -10,7 +10,8 @@
 {% if weight_total != 100 %}
 <div class="alert alert-warning">Las ponderaciones suman {{ weight_total }} %. El promedio se mostrará cuando sumen 100 % y todas las notas estén registradas.</div>
 {% endif %}
-<form method="post">
+{% include "grading/_correction_mode.html" %}
+<form method="post" action="{{ url_for('grading.sheet', assignment_id=assignment.id, correccion=1 if correction_mode else none) }}">
 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 <div class="table-responsive">
 <table class="table table-bordered table-striped align-middle">
@@ -19,11 +20,11 @@
 {% for enrollment, scores, average in rows %}
 <tr><th scope="row">{{ enrollment.student.user.full_name }}</th>
 {% for c in components %}
-<td><input class="form-control" type="number" step="0.01" min="0" max="100" name="score_{{ enrollment.id }}_{{ c.id }}" {% if readonly_mode or c.id in locked_components %}disabled{% endif %} value="{{ scores[c.id] if c.id in scores else '' }}" aria-label="{{ c.name }} de {{ enrollment.student.user.full_name }}"></td>
+<td><input class="form-control" type="number" step="0.01" min="0" max="100" name="score_{{ enrollment.id }}_{{ c.id }}" {% if readonly_mode or (c.id in locked_components and not correction_mode) %}disabled{% endif %} value="{{ scores[c.id] if c.id in scores else '' }}" aria-label="{{ c.name }} de {{ enrollment.student.user.full_name }}"></td>
 {% endfor %}
 <td>{{ average if average is not none else 'Pendiente' }}</td></tr>
 {% else %}<tr><td colspan="{{ components|length + 2 }}">No hay estudiantes matriculados.</td></tr>{% endfor %}
 </tbody></table></div>
-{% if components|length > locked_components|length and rows and not readonly_mode %}<button class="btn btn-primary">Guardar calificaciones</button>{% endif %}
+{% if rows and not readonly_mode and (components|length > locked_components|length or correction_mode) %}<button class="btn btn-primary">Guardar calificaciones</button>{% endif %}
 </form>
 {% endblock %}
