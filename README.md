@@ -62,7 +62,7 @@ Configura por separado el entorno de vista previa y producción:
 | --- | --- |
 | `PLINIO_HOSTED` | `1` |
 | `SECRET_KEY` | Secreto aleatorio distinto por entorno |
-| `DATABASE_URL` | URL PostgreSQL del pooler con TLS. Incluye `sslmode=require` o una verificación más estricta |
+| `DATABASE_URL` | URL PostgreSQL del pooler con TLS. Para Supabase, usa `sslmode=verify-full&sslrootcert=app/data/prod-ca-2021.crt` |
 | Vercel Blob | Conecta un almacén privado distinto por entorno. El SDK utiliza las credenciales asignadas al proyecto |
 
 Aplica Alembic desde una sesión administrativa antes de usar la app. Crea un administrador de prueba mediante `uv run flask --app wsgi create-admin` con `DATABASE_URL` apuntando a la base de vista previa. Usa datos ficticios allí y verifica acceso por roles, escrituras, boletines, PWA y fotos. Mantén el respaldo de la base y de las fotos en producción.

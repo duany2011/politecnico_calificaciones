@@ -50,6 +50,12 @@ def configure(app, test_config):
             raise RuntimeError("El despliegue requiere PostgreSQL con psycopg.")
         if url.query.get("sslmode") not in {"require", "verify-ca", "verify-full"}:
             raise RuntimeError("Configura TLS para la conexión a PostgreSQL con sslmode.")
+        root_certificate = url.query.get("sslrootcert")
+        if isinstance(root_certificate, str) and root_certificate not in {"", "system"}:
+            certificate_path = Path(root_certificate)
+            if not certificate_path.is_absolute():
+                project_root = Path(__file__).resolve().parent.parent
+                url = url.update_query_dict({"sslrootcert": str(project_root / certificate_path)})
         app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {
             "poolclass": NullPool,
             "connect_args": {"prepare_threshold": None},
