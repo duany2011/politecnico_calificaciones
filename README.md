@@ -21,10 +21,18 @@ uv run flask --app run create-admin
 
 El segundo comando pide las credenciales de forma interactiva. Inicia la aplicación con `uv run python run.py` y abre <http://127.0.0.1:5000/>. Ejecuta las pruebas con `uv run pytest -q`.
 
+Si ya tienes una base SQLite local, ejecuta `uv run flask --app run init-db` para crear las tablas faltantes y conservar los datos existentes.
+
 - `app/` contiene los módulos de Flask, los modelos, las plantillas y el catálogo de boletines.
 - `public/static/` contiene los recursos públicos. Flask los sirve en local y Vercel los sirve por CDN.
 - `migrations/` contiene las revisiones Alembic para PostgreSQL.
 - `wsgi.py` es el punto de entrada de Vercel.
+
+## Control de calificaciones académicas
+
+En **Panel principal → Control de calificaciones**, selecciona el año escolar y marca las columnas que los docentes pueden editar. El permiso de cada columna se aplica a los cuatro grupos de competencias del registro MINERD. Las notas bloqueadas siguen visibles y los cambios de permisos quedan en la bitácora administrativa.
+
+Los listados de matrícula se guardan localmente en `listados/`, que Git ignora. El script `scripts/matricular_desde_listado.py` también acepta una ruta con `--archivo`.
 
 ## Ensayo de migración a PostgreSQL
 
@@ -46,7 +54,7 @@ Para trasladar datos en producción, detén primero las escrituras en SQLite y t
 
 ## Vista previa en Vercel
 
-Para la primera vista previa, usa Vercel CLI desde la raíz con el preset Flask. La lista de inclusión en `.vercelignore` excluye la base local, el listado CSV y los respaldos. Si configuras un despliegue por Git, usa un repositorio de despliegue que contenga solo código y recursos públicos, ya que el repositorio de trabajo tiene archivos de respaldo versionados.
+Para la primera vista previa, usa Vercel CLI desde la raíz con el preset Flask. La lista de inclusión en `.vercelignore` excluye la base local, los listados y los respaldos. Si configuras el despliegue por Git, usa un repositorio de despliegue que contenga solo código y recursos públicos. Los commits anteriores a la limpieza todavía conservan el listado y los respaldos.
 
 Configura por separado el entorno de vista previa y producción:
 

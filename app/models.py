@@ -32,6 +32,21 @@ class SchoolYear(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(20), nullable=False, unique=True)
 
+
+class GradeColumnLock(db.Model):
+    __tablename__ = "grade_column_locks"
+    id = db.Column(db.Integer, primary_key=True)
+    year_id = db.Column(db.Integer, db.ForeignKey("school_years.id", ondelete="CASCADE"), nullable=False)
+    column_code = db.Column(db.String(3), nullable=False)
+    __table_args__ = (
+        db.UniqueConstraint("year_id", "column_code", name="uq_grade_column_lock_year_code"),
+        db.CheckConstraint(
+            "column_code IN ('P1','RP1','P2','RP2','P3','RP3','P4','RP4','CEC','CEX','ESP')",
+            name="valid_grade_column_lock_code",
+        ),
+    )
+
+
 class Grade(db.Model):
     __tablename__ = "grades"
     id = db.Column(db.Integer, primary_key=True)

@@ -2,6 +2,7 @@ venv/
 .venv/
 __pycache__/
 .pytest_cache/
+.ruff_cache/
 *.pyc
 .env
 .env.*
@@ -11,3 +12,9 @@ __pycache__/
 instance/
 *.db
 *.sqlite*
+/listados/
+/mi proyecto2.zip
+/respaldos_*/
+*.bak*
+*.backup*
+*.respaldo*

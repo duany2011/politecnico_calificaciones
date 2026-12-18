@@ -7,6 +7,10 @@ from flask_login import current_user, login_required
 from sqlalchemy.exc import IntegrityError
 
 from app import db
+from app.grade_columns import (
+    GRADE_COLUMNS, grade_column_code, legacy_column_code, locked_grade_columns,
+    synchronize_grade_changes,
+)
 from app.models import (
     Course, Enrollment, EvaluationComponent, GradeAudit, GradeEntry, Section,
     TeacherProfile, TeachingAssignment, OfficialGrade, OfficialGradeAudit,
@@ -99,6 +103,15 @@ def allowed_assignment(assignment_id):
     return assignment
 
 
+def unavailable_columns(assignment):
+    if current_user.role == "admin":
+        return set()
+    year_id = assignment.section.year_id
+    if request.method == "POST":
+        synchronize_grade_changes(year_id)
+    return set(locked_grade_columns(year_id))
+
+
 def calculate_average(components, entries):
     """Devuelve None hasta tener todas las notas y ponderaciones que sumen 100."""
     if not components or sum(c.weight for c in components) != 100:
@@ -125,9 +138,11 @@ def sheet(assignment_id):
     assignment = allowed_assignment(assignment_id)
     if assignment.course.kind == "technical":
         return redirect(url_for("grading.technical_sheet", assignment_id=assignment.id))
+    locked = unavailable_columns(assignment)
     components = (db.session.query(EvaluationComponent)
                   .filter_by(course_id=assignment.course_id)
                   .order_by(EvaluationComponent.position, EvaluationComponent.id).all())
+    locked_components = {c.id for c in components if legacy_column_code(c.name) in locked}
     enrollments = (db.session.query(Enrollment)
                    .filter_by(section_id=assignment.section_id).order_by(Enrollment.id).all())
     enrollment_ids = [e.id for e in enrollments]
@@ -141,7 +156,12 @@ def sheet(assignment_id):
         for enrollment in enrollments:
             for component in components:
                 key = f"score_{enrollment.id}_{component.id}"
-                raw = request.form.get(key, "").strip()
+                if key not in request.form:
+                    continue
+                if component.id in locked_components:
+                    flash("La hoja contiene una columna bloqueada. Revisa los permisos antes de guardar.", "warning")
+                    return redirect(url_for("grading.sheet", assignment_id=assignment.id))
+                raw = request.form[key].strip()
                 old = existing.get((enrollment.id, component.id))
                 if raw == "":
                     if old:
@@ -191,6 +211,7 @@ def sheet(assignment_id):
         rows.append((enrollment, scores, calculate_average(components, scores)))
     return render_template("grading/sheet.html", assignment=assignment,
                            components=components, rows=rows,
+                           locked_components=locked_components,
                            weight_total=sum(c.weight for c in components))
 
 
@@ -491,6 +512,7 @@ def official_sheet(assignment_id):
     if not (grade_name[:1] in "3456" or grade_name.startswith(
             ("tercero", "tercer", "cuarto", "quinto", "sexto"))):
         abort(404)
+    locked = unavailable_columns(assignment)
     enrollments = (db.session.query(Enrollment)
                    .filter_by(section_id=assignment.section_id)
                    .order_by(Enrollment.numero_orden.is_(None), Enrollment.numero_orden, Enrollment.id).all())
@@ -504,38 +526,41 @@ def official_sheet(assignment_id):
     if request.method == "POST":
         changes = []
         for enrollment in enrollments:
+            vals = {(g, p, k): existing[(enrollment.id, g, p, k)].score
+                    for g, p, k in fields if (enrollment.id, g, p, k) in existing}
+            updated_periods = set()
             for g, period, kind in fields:
                 name = f"n_{enrollment.id}_{g}_{period}_{kind}"
-                raw = request.form.get(name, "").strip()
-                old = existing.get((enrollment.id, g, period, kind))
-                if not raw:
-                    if old is not None:
-                        changes.append((enrollment.id, g, period, kind, old, None))
+                if name not in request.form:
                     continue
+                if grade_column_code(period, kind) in locked:
+                    flash("El registro contiene una columna bloqueada. Revisa los permisos antes de guardar.", "warning")
+                    return redirect(url_for("grading.official_sheet", assignment_id=assignment.id))
+                raw = request.form[name].strip()
+                old = existing.get((enrollment.id, g, period, kind))
                 try:
-                    score = Decimal(raw)
-                    if not raw.isascii() or not raw.isdigit() or not 0 <= score <= 100:
-                        raise ValueError
+                    score = Decimal(raw) if raw else None
+                    if raw and (not raw.isascii() or not raw.isdigit() or not 0 <= score <= 100):
+                        raise ValueError()
                 except (InvalidOperation, ValueError):
                     flash(f"Nota inválida: {enrollment.student.user.full_name} ({kind}). Utiliza solo números enteros de 0 a 100.", "danger")
                     return redirect(url_for("grading.official_sheet", assignment_id=assignment.id))
-                if kind == "RP":
-                    original = request.form.get(f"n_{enrollment.id}_{g}_{period}_P", "").strip()
-                    try:
-                        if not original or Decimal(original) >= 70:
-                            raise ValueError
-                    except (InvalidOperation, ValueError):
-                        flash("La recuperación pedagógica requiere una nota original inferior a 70.", "danger")
-                        return redirect(url_for("grading.official_sheet", assignment_id=assignment.id))
-                if old is None or old.score != score:
-                    changes.append((enrollment.id, g, period, kind, old, score))
-        # Validar las evaluaciones finales contra las notas de la misma solicitud.
-        for enrollment in enrollments:
-            vals = {}
-            for g, period, kind in fields:
-                raw = request.form.get(f"n_{enrollment.id}_{g}_{period}_{kind}", "").strip()
-                if raw:
-                    vals[(g, period, kind)] = Decimal(raw)
+                key = (g, period, kind)
+                if score == vals.get(key):
+                    continue
+                if score is None:
+                    vals.pop(key)
+                else:
+                    vals[key] = score
+                changes.append((enrollment.id, g, period, kind, old, score))
+                if period:
+                    updated_periods.add((g, period))
+            # Las validaciones usan los valores guardados de las columnas bloqueadas.
+            for g, period in updated_periods:
+                original = vals.get((g, period, "P"))
+                if (g, period, "RP") in vals and (original is None or original >= 70):
+                    flash("La recuperación pedagógica requiere una nota original inferior a 70.", "danger")
+                    return redirect(url_for("grading.official_sheet", assignment_id=assignment.id))
             result = official_calculate(vals)
             if (0, 0, "CEC") in vals and (result["cf"] is None or result["cf"] >= 70):
                 flash("La completiva solo corresponde a una CF inferior a 70.", "danger")
@@ -576,7 +601,8 @@ def official_sheet(assignment_id):
     legacy_sheet_exists = bool(db.session.query(GradeEntry.id).filter_by(
         assignment_id=assignment.id).first())
     return render_template("grading/official.html", assignment=assignment, rows=rows,
-                           legacy_sheet_exists=legacy_sheet_exists)
+                           legacy_sheet_exists=legacy_sheet_exists, locked=locked,
+                           editable_columns=[label for code, label in GRADE_COLUMNS.items() if code not in locked])
 
 @grading_bp.route("/reports")
 @grades_access

@@ -7,7 +7,8 @@ from wtforms.validators import DataRequired, Email, Length, Optional
 from sqlalchemy import func, or_
 from werkzeug.security import generate_password_hash
 from app import db
-from app.models import User, StudentProfile, GuardianStudentLink, ChangeLog
+from app.grade_columns import GRADE_COLUMNS, locked_grade_columns, synchronize_grade_changes
+from app.models import User, StudentProfile, GuardianStudentLink, ChangeLog, GradeColumnLock, SchoolYear
 
 admin_bp = Blueprint("admin", __name__, url_prefix="/admin")
 ROLES = [("admin","Administrador"), ("staff","Personal autorizado"), ("teacher","Docente"), ("student","Estudiante"), ("psychologist", "Psicólogo/a (solo consulta)"), ("coordinator", "Coordinador/a (solo consulta)"), ("liaison", "Vinculadora (solo consulta)"), ("director", "Director"), ("academic_secretary", "Secretaría Docente"), ("guardian", "Padre/Madre/Tutor (solo consulta)")]
@@ -20,6 +21,45 @@ def admin_required(view):
             abort(403)
         return view(*args, **kwargs)
     return wrapper
+
+
+@admin_bp.route("/grade-columns", methods=["GET", "POST"])
+@admin_required
+def grade_columns():
+    years = db.session.query(SchoolYear).order_by(SchoolYear.name.desc()).all()
+    year_id = request.args.get("year_id", type=int)
+    if ("year_id" in request.args or request.method == "POST") and year_id is None:
+        abort(400)
+    year = db.get_or_404(SchoolYear, year_id) if year_id is not None else (years[0] if years else None)
+    if request.method == "POST":
+        allowed = set(request.form.getlist("editable"))
+        if not allowed <= GRADE_COLUMNS.keys():
+            abort(400)
+        synchronize_grade_changes(year.id, policy_update=True)
+        previous = locked_grade_columns(year.id)
+        if request.form.get("previous_locks") != ",".join(sorted(previous)):
+            flash("Otro administrador cambió este control. Revisa la configuración y vuelve a guardar.", "warning")
+            return redirect(url_for("admin.grade_columns", year_id=year.id))
+        desired = GRADE_COLUMNS.keys() - allowed
+        for code in GRADE_COLUMNS:
+            if (code in desired) == (code in previous):
+                continue
+            if code in desired:
+                db.session.add(GradeColumnLock(year_id=year.id, column_code=code))
+                action = "Bloqueo"
+            else:
+                db.session.delete(previous[code])
+                action = "Desbloqueo"
+            db.session.add(ChangeLog(
+                actor_id=current_user.id, action=action, entity="Control de calificaciones",
+                record_id=year.id, summary=f"{year.name} · {GRADE_COLUMNS[code]}",
+            ))
+        db.session.commit()
+        flash("Control de calificaciones guardado.", "success")
+        return redirect(url_for("admin.grade_columns", year_id=year.id))
+    locked = locked_grade_columns(year.id) if year else {}
+    return render_template("admin/grade_columns.html", years=years, year=year,
+                           columns=GRADE_COLUMNS, locked=locked)
 
 class UserForm(FlaskForm):
     username = StringField("Usuario", validators=[DataRequired(), Length(min=3, max=80)])

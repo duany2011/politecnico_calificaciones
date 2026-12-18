@@ -14,16 +14,16 @@
 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 <div class="table-responsive">
 <table class="table table-bordered table-striped align-middle">
-<thead><tr><th>Estudiante</th>{% for c in components %}<th>{{ c.name }} ({{ c.weight }} %)</th>{% endfor %}<th>Promedio</th></tr></thead>
+<thead><tr><th>Estudiante</th>{% for c in components %}<th>{{ c.name }} ({{ c.weight }} %){% if c.id in locked_components %} <span class="small text-muted">🔒 Bloqueada</span>{% endif %}</th>{% endfor %}<th>Promedio</th></tr></thead>
 <tbody>
 {% for enrollment, scores, average in rows %}
 <tr><th scope="row">{{ enrollment.student.user.full_name }}</th>
 {% for c in components %}
-<td><input class="form-control" type="number" step="0.01" min="0" max="100" name="score_{{ enrollment.id }}_{{ c.id }}" {% if readonly_mode %}disabled{% endif %} value="{{ scores[c.id] if c.id in scores else '' }}" aria-label="{{ c.name }} de {{ enrollment.student.user.full_name }}"></td>
+<td><input class="form-control" type="number" step="0.01" min="0" max="100" name="score_{{ enrollment.id }}_{{ c.id }}" {% if readonly_mode or c.id in locked_components %}disabled{% endif %} value="{{ scores[c.id] if c.id in scores else '' }}" aria-label="{{ c.name }} de {{ enrollment.student.user.full_name }}"></td>
 {% endfor %}
 <td>{{ average if average is not none else 'Pendiente' }}</td></tr>
 {% else %}<tr><td colspan="{{ components|length + 2 }}">No hay estudiantes matriculados.</td></tr>{% endfor %}
 </tbody></table></div>
-{% if components and rows and not readonly_mode %}<button class="btn btn-primary">Guardar calificaciones</button>{% endif %}
+{% if components|length > locked_components|length and rows and not readonly_mode %}<button class="btn btn-primary">Guardar calificaciones</button>{% endif %}
 </form>
 {% endblock %}

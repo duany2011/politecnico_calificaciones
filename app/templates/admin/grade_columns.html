@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}Control de calificaciones{% endblock %}
+{% block content %}
+<a href="{{ url_for('main.dashboard') }}">← Panel principal</a>
+<h1 class="h3 mt-3">Control de calificaciones</h1>
+{% if year %}
+<p>Elige qué columnas podrán editar los docentes y el personal en las asignaturas académicas de este año. Los administradores pueden corregir notas en cualquier columna.</p>
+<form method="get" class="d-flex gap-2 align-items-end mb-4">
+  <div>
+    <label for="grade-control-year" class="form-label">Año escolar</label>
+    <select id="grade-control-year" name="year_id" class="form-select">
+      {% for option in years %}
+      <option value="{{ option.id }}" {% if option.id == year.id %}selected{% endif %}>{{ option.name }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <button class="btn btn-outline-primary" type="submit">Consultar</button>
+</form>
+<form method="post" action="{{ url_for('admin.grade_columns', year_id=year.id) }}" id="grade-column-form">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="previous_locks" value="{{ locked|sort|join(',') }}">
+  <div class="table-responsive">
+    <table class="table align-middle">
+      <thead><tr><th scope="col">Columna</th><th scope="col">Estado</th><th scope="col">Permitir edición</th></tr></thead>
+      <tbody>
+      {% for code, label in columns.items() %}
+      <tr>
+        <th scope="row"><label for="grade-column-{{ code }}">{{ label }}</label></th>
+        <td data-column-status>{{ 'Bloqueada' if code in locked else 'Habilitada' }}</td>
+        <td><input type="checkbox" class="form-check-input" id="grade-column-{{ code }}"
+                   name="editable" value="{{ code }}" {% if code not in locked %}checked{% endif %}></td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="d-flex flex-wrap gap-2">
+    <button class="btn btn-outline-secondary" type="button" data-set-editable="true" hidden>Habilitar todas</button>
+    <button class="btn btn-outline-secondary" type="button" data-set-editable="false" hidden>Bloquear todas</button>
+    <button class="btn btn-primary" type="submit">Guardar cambios</button>
+  </div>
+</form>
+<script>
+  const gradeColumnForm = document.getElementById('grade-column-form');
+  const gradeColumnChecks = gradeColumnForm.querySelectorAll('input[name="editable"]');
+  function updateColumnStatus(checkbox) {
+    checkbox.closest('tr').querySelector('[data-column-status]').textContent =
+      checkbox.checked ? 'Habilitada' : 'Bloqueada';
+  }
+  gradeColumnChecks.forEach((checkbox) => {
+    checkbox.addEventListener('change', () => updateColumnStatus(checkbox));
+  });
+  gradeColumnForm.querySelectorAll('[data-set-editable]').forEach((button) => {
+    button.hidden = false;
+    button.addEventListener('click', () => {
+      gradeColumnChecks.forEach((checkbox) => {
+        checkbox.checked = button.dataset.setEditable === 'true';
+        updateColumnStatus(checkbox);
+      });
+    });
+  });
+</script>
+{% else %}
+<p>Crea un año escolar en <a href="{{ url_for('academic.index') }}">Gestión académica</a> para configurar sus columnas.</p>
+{% endif %}
+{% endblock %}

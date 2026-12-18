@@ -28,13 +28,20 @@ def validate_sqlite(connection):
     inspector = inspect(connection)
     actual = set(inspector.get_table_names())
     expected = set(db.metadata.tables)
-    if actual != expected:
-        differences = ", ".join(sorted(actual.symmetric_difference(expected)))
+    differences = actual.symmetric_difference(expected)
+    # Las copias anteriores a la revisión 0002 parten sin columnas bloqueadas.
+    if "grade_column_locks" not in actual:
+        differences.discard("grade_column_locks")
+    if differences:
+        differences = ", ".join(sorted(differences))
         raise click.ClickException(f"El esquema de SQLite difiere en estas tablas: {differences}.")
     for table in db.metadata.sorted_tables:
+        if table.name not in actual:
+            continue
         columns = {column["name"] for column in inspector.get_columns(table.name)}
         if columns != set(table.c.keys()):
             raise click.ClickException(f"Las columnas de {table.name} no coinciden con el modelo.")
+    return actual
 
 
 def utc_values(row):
@@ -63,7 +70,7 @@ def reset_sequence(connection, table, table_name):
     )
 
 
-def copy_tables(source, target):
+def copy_tables(source, target, source_tables):
     tables = db.metadata.sorted_tables
     names = {table: target.dialect.identifier_preparer.format_table(table) for table in tables}
     target.exec_driver_sql("SET LOCAL lock_timeout = '5s'")
@@ -74,6 +81,9 @@ def copy_tables(source, target):
 
     counts = {}
     for table in tables:
+        if table.name not in source_tables:
+            counts[table.name] = 0
+            continue
         query = select(table).order_by(table.c.id)
         for rows in source.execute(query).mappings().partitions(500):
             target.execute(table.insert(), [utc_values(row) for row in rows])
@@ -138,9 +148,9 @@ def import_data(snapshot, aplicar):
     try:
         with source_engine.connect() as source, target_engine.connect() as target:
             source.exec_driver_sql("BEGIN")
-            validate_sqlite(source)
+            source_tables = validate_sqlite(source)
             transaction = target.begin()
-            counts = copy_tables(source, target)
+            counts = copy_tables(source, target, source_tables)
             if aplicar:
                 transaction.commit()
             else:
