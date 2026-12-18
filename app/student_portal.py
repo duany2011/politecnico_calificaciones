@@ -76,7 +76,7 @@ def build_grades_for_profile(profile):
                         "ras": [{"number": ra.number, "maximum": ra.maximum,
                                  "result": ra_visible(ra, by_ra[ra.id])}
                                 for ra in ras],
-                        "total": total if marks else None,
+                        "total": total,
                         "complete": complete,
                         "status": status,
                     })

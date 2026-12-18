@@ -9,6 +9,7 @@
 .ra-table .ra-name{position:sticky;left:0;background:white;text-align:left;min-width:200px;z-index:3}
 .ra-table thead .ra-name{background:#d9e7f4;z-index:4}
 .ra-table input{width:55px;text-align:center;font-size:.85rem;padding:3px}
+.ra-table input:disabled{background:#eef1f3;color:#394956;opacity:1}
 .ra-table .ra-head{background:#b9d4eb;font-weight:700}
 @media print{.no-print{display:none!important}.ra-scroll{overflow:visible;max-height:none}.ra-table{font-size:7px}.ra-table input{width:26px;border:none}}
 </style>
@@ -55,8 +56,7 @@
 
 <section>
   <h2 class="h5">2. Registro de notas por oportunidad</h2>
-  <p class="text-muted small">Solo se escribe una nota entera si alcanza al menos el 70 % del valor del RA. En caso contrario escribe <strong>NC</strong>.
-     La 2.ª y 3.ª oportunidad se habilitan tras NC; la especial corresponde al cuarto período. Los cambios se guardan con su período para los boletines acumulativos.</p>
+  <p class="text-muted small">Registra la nota entera obtenida, desde 0 hasta el valor máximo del RA. Cada recuperación se habilita cuando la nota anterior es inferior al 70 % del RA. La recuperación especial se registra en P4.</p>
   {% if not ras %}
   <div class="alert alert-info no-print">
     Tabla de ejemplo con cinco RA. Para habilitar las casillas, configura la cantidad
@@ -96,12 +96,16 @@
           {% for ra in ras %}
             {% for attempt in range(1,5) %}
               {% set mark = lookup.get((enrollment.id, ra.id, attempt)) %}
-              <td><input type="text" inputmode="text" maxlength="3" pattern="([0-9]{1,3}|[Nn][Cc])?"
+              {% set previous = lookup.get((enrollment.id, ra.id, attempt - 1)) %}
+              <td><input type="text" inputmode="numeric" maxlength="3" pattern="[0-9]{1,3}"
                          name="ra_{{ enrollment.id }}_{{ ra.id }}_{{ attempt }}"
-                         value="{{ 'NC' if mark and mark.is_nc else (mark.score if mark and mark.score is not none else '') }}"
+                         value="{{ mark.score if mark and mark.score is not none else '' }}"
                          aria-label="RA{{ ra.number }} oportunidad {{ attempt }} de {{ enrollment.student.user.full_name }}"
-                         title="Máximo {{ ra.maximum }} · Mínimo 70 % o NC"
-                         {% if not ras or total_weight != 100 or readonly_mode %}disabled{% endif %}></td>
+                         data-ra-attempt="{{ attempt }}" data-ra-maximum="{{ ra.maximum }}"
+                         title="{{ 'La nota histórica no tiene un valor numérico' if mark and mark.is_nc else 'Máximo ' ~ ra.maximum }}"
+                         {% if mark and mark.is_nc %}placeholder="—"{% endif %}
+                         {% if total_weight != 100 or readonly_mode or attempt == 4
+                               or (attempt > 1 and (not previous or not recovery_available(previous.score, ra.maximum))) %}disabled{% endif %}></td>
             {% endfor %}
           {% endfor %}
           {% if not ras %}{% for n in range(1,6) %}{% for attempt in range(1,5) %}
@@ -109,7 +113,7 @@
               aria-label="RA{{ n }} oportunidad {{ attempt }} por configurar"
               title="Primero configura los RA hasta sumar 100"></td>
           {% endfor %}{% endfor %}{% endif %}
-          <td>{% if total %}<strong>{{ total }}/100</strong>{{ '' if complete else ' (parcial)' }}{% else %}—{% endif %}</td>
+          <td>{% if total is not none %}<strong>{{ total }}/100</strong>{{ '' if complete else ' (parcial)' }}{% else %}—{% endif %}</td>
           <td>{{ status }}</td>
           </tr>
         {% else %}<tr><td colspan="{{ ((ras|length) if ras else 5) * 4 + 3 }}">No hay estudiantes matriculados en esta sección.</td></tr>{% endfor %}
@@ -147,5 +151,31 @@
  count.addEventListener('input',update);
  update();
 })();
+{% if ras and total_weight == 100 and not readonly_mode %}
+(() => {
+  const form = document.getElementById('ra-marks-form');
+  const period = document.getElementById('period');
+  const rows = [...form.querySelectorAll('tbody tr')].map((row) => ({
+    row,
+    inputs: [...row.querySelectorAll('[data-ra-attempt]')],
+  }));
+  function updateRecoveries(inputs) {
+    inputs.forEach((input, index) => {
+      const attempt = Number(input.dataset.raAttempt);
+      if (attempt === 1) return;
+      const previous = inputs[index - 1];
+      const score = previous.value.trim();
+      const belowThreshold = !previous.disabled && /^[0-9]{1,3}$/.test(score) &&
+        Number(score) * 10 < Number(input.dataset.raMaximum) * 7;
+      input.disabled = !belowThreshold || (attempt === 4 && period.value !== '4');
+    });
+  }
+  rows.forEach(({row, inputs}) => {
+    row.addEventListener('input', () => updateRecoveries(inputs));
+    updateRecoveries(inputs);
+  });
+  period.addEventListener('change', () => rows.forEach(({inputs}) => updateRecoveries(inputs)));
+})();
+{% endif %}
 </script>
 {% endblock %}

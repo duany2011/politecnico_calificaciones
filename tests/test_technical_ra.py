@@ -1,4 +1,6 @@
 """Pruebas para RA: ponderación, oportunidades, permisos y boletines acumulativos."""
+import re
+
 from app import db
 from app.models import (
     Course, Enrollment, Grade, SchoolYear, Section, StudentProfile,
@@ -64,7 +66,7 @@ def test_ra_configuration_and_technical_access(client, app):
         assert [ra.maximum for ra in db.session.query(TechnicalRA).order_by(TechnicalRA.number)] == [10, 90]
 
 
-def test_ra_marks_nc_sequence_audit_period_reports(client, app):
+def test_ra_marks_sequence_audit_period_reports(client, app):
     aid, eid, sid = setup_ra(app)
     login(client, "tecnico")
     configure(client, aid)
@@ -76,12 +78,12 @@ def test_ra_marks_nc_sequence_audit_period_reports(client, app):
     response = client.post(url, data={
         "csrf_token": csrf(client, url), "action": "save", "period": "1",
         f"ra_{eid}_{id1}_1": "8",
-        f"ra_{eid}_{id2}_1": "NC",
+        f"ra_{eid}_{id2}_1": "55",
     }, follow_redirects=True)
     assert response.status_code == 200
     assert "2 cambio(s)" in response.get_data(as_text=True)
     p1 = client.get(f"/grading/reports/section/{sid}?period=1").get_data(as_text=True)
-    assert "8/10" in p1 and "NC" in p1 and "N.º de orden:" in p1
+    assert "8/10" in p1 and "55/90" in p1 and "63/100 (parcial)" in p1
     assert "<strong>N.º de orden:</strong> 5" in p1
     with app.app_context():
         assert db.session.query(TechnicalRAMarkAudit).count() == 2
@@ -95,6 +97,7 @@ def test_ra_marks_nc_sequence_audit_period_reports(client, app):
     p1_again = client.get(f"/grading/reports/section/{sid}?period=1").get_data(as_text=True)
     p2 = client.get(f"/grading/reports/section/{sid}?period=2").get_data(as_text=True)
     assert "70/90" not in p1_again
+    assert "55/90" in p1_again
     assert "70/90" in p2 and "78/100" in p2
     with app.app_context():
         assert db.session.query(TechnicalRAMark).count() == 3
@@ -113,7 +116,7 @@ def test_ra_invalid_scores_and_skipped_opportunity(client, app):
     url = f"/grading/technical/{aid}"
     with app.app_context():
         id1, id2 = [ra.id for ra in db.session.query(TechnicalRA).order_by(TechnicalRA.number)]
-    for bad in ("6", "11", "7.5", "-1", "1e1"):
+    for bad in ("NC", "11", "7.5", "-1", "1e1"):
         response = client.post(url, data={
             "csrf_token": csrf(client, url), "action": "save", "period": "1",
             f"ra_{eid}_{id1}_1": bad,
@@ -121,21 +124,108 @@ def test_ra_invalid_scores_and_skipped_opportunity(client, app):
         assert response.status_code == 200
         with app.app_context():
             assert db.session.query(TechnicalRAMark).count() == 0
-    # Una 2.ª oportunidad requiere NC en la primera.
+    # Sin nota anterior no se puede registrar una recuperación.
     client.post(url, data={
         "csrf_token": csrf(client, url), "action": "save", "period": "2",
         f"ra_{eid}_{id2}_2": "75",
     }, follow_redirects=True)
     with app.app_context():
         assert db.session.query(TechnicalRAMark).count() == 0
-    # La especial no se registra en P1, aunque existan tres NC.
+    # La especial sigue reservada para P4.
     client.post(url, data={
         "csrf_token": csrf(client, url), "action": "save", "period": "1",
-        f"ra_{eid}_{id2}_1": "NC", f"ra_{eid}_{id2}_2": "NC",
-        f"ra_{eid}_{id2}_3": "NC", f"ra_{eid}_{id2}_4": "70",
+        f"ra_{eid}_{id2}_1": "60", f"ra_{eid}_{id2}_2": "61",
+        f"ra_{eid}_{id2}_3": "62", f"ra_{eid}_{id2}_4": "70",
     }, follow_redirects=True)
     with app.app_context():
         assert db.session.query(TechnicalRAMark).count() == 0
+
+
+def test_recovery_requires_immediately_previous_score_below_threshold(client, app):
+    aid, eid, _ = setup_ra(app)
+    login(client, "tecnico")
+    configure(client, aid, (15, 85))
+    url = f"/grading/technical/{aid}"
+    with app.app_context():
+        ra_id = db.session.query(TechnicalRA).filter_by(number=1).one().id
+
+    def save(period, *scores):
+        data = {f"ra_{eid}_{ra_id}_{index}": score for index, score in enumerate(scores, 1)}
+        return client.post(url, data={
+            "csrf_token": csrf(client, url), "action": "save", "period": str(period), **data,
+        }, follow_redirects=True).text
+
+    assert "inferior al 70 %" in save(1, "11", "10")
+    zero = save(1, "0")
+    assert "0/100" in zero
+    second = re.search(rf'<input[^>]+name="ra_{eid}_{ra_id}_2"[^>]+>', zero).group()
+    third = re.search(rf'<input[^>]+name="ra_{eid}_{ra_id}_3"[^>]+>', zero).group()
+    assert "disabled" not in second and "disabled" in third
+    assert "2 cambio(s)" in save(2, "0", "10", "9")
+    # Ya existe una recuperación y subir la anterior invalidaría su registro.
+    assert "Borra primero la recuperación posterior" in save(2, "11")
+    # El especial puede ser inferior al mínimo y conservar su nota numérica.
+    result = save(4, "0", "10", "9", "8")
+    assert "1 cambio(s)" in result and "8/100" in result
+    with app.app_context():
+        assert [(m.score, m.period_number, m.is_nc) for m in
+                TechnicalRAMark.query.filter_by(ra_id=ra_id).order_by(TechnicalRAMark.attempt)] == [
+            (0, 1, False), (10, 2, False), (9, 2, False), (8, 4, False),
+        ]
+
+
+def test_exact_threshold_locks_next_recovery(client, app):
+    aid, eid, _ = setup_ra(app)
+    login(client, "tecnico")
+    configure(client, aid)
+    url = f"/grading/technical/{aid}"
+    with app.app_context():
+        ra_id = db.session.query(TechnicalRA).filter_by(number=1).one().id
+    prefix = f"ra_{eid}_{ra_id}"
+    token = csrf(client, url)
+    payload = {"csrf_token": token, "action": "save", "period": "1"}
+    response = client.post(url, data={**payload, f"{prefix}_1": "6", f"{prefix}_2": "7"},
+                           follow_redirects=True).text
+    assert re.search(rf'<input[^>]+name="{prefix}_3"[^>]+disabled', response)
+    response = client.post(url, data={**payload, f"{prefix}_3": "8"}, follow_redirects=True)
+    assert "inferior al 70 %" in response.text
+    with app.app_context():
+        assert TechnicalRAMark.query.count() == 2
+
+
+def test_legacy_nc_is_blank_and_replaced_only_with_a_real_score(client, app):
+    aid, eid, sid = setup_ra(app)
+    login(client, "tecnico")
+    configure(client, aid)
+    url = f"/grading/technical/{aid}"
+    with app.app_context():
+        ra1, ra2 = TechnicalRA.query.order_by(TechnicalRA.number).all()
+        id1, id2 = ra1.id, ra2.id
+        actor_id = User.query.filter_by(username="tecnico").one().id
+        db.session.add_all([
+            TechnicalRAMark(ra_id=id2, enrollment_id=eid, attempt=1, period_number=1,
+                            is_nc=True, updated_by_id=actor_id),
+            TechnicalRAMark(ra_id=id2, enrollment_id=eid, attempt=2, period_number=2,
+                            score=70, updated_by_id=actor_id),
+        ])
+        db.session.commit()
+    token = csrf(client, url)
+    response = client.post(url, data={
+        "csrf_token": token, "action": "save", "period": "1",
+        f"ra_{eid}_{id1}_1": "8", f"ra_{eid}_{id2}_1": "",
+    }, follow_redirects=True)
+    assert "1 cambio(s)" in response.text
+    assert 'value="NC"' not in response.text
+    assert "70/90" in client.get(f"/grading/reports/section/{sid}?period=2").text
+    with app.app_context():
+        assert TechnicalRAMark.query.filter_by(ra_id=id2, attempt=1).one().is_nc
+    response = client.post(url, data={
+        "csrf_token": token, "action": "save", "period": "1", f"ra_{eid}_{id2}_1": "50",
+    }, follow_redirects=True)
+    assert "1 cambio(s)" in response.text
+    with app.app_context():
+        historical = TechnicalRAMarkAudit.query.filter_by(ra_id=id2, attempt=1).one()
+        assert historical.old_value == "NC" and historical.new_value == "50"
 
 
 def test_ra_permissions_and_no_legacy_technical_route(client, app):

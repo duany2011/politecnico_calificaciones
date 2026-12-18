@@ -278,7 +278,7 @@ class TechnicalRA(db.Model):
 
 
 class TechnicalRAMark(db.Model):
-    """Cada oportunidad de un RA: nota aprobatoria o NC, con su período de registro."""
+    """Nota y período de cada oportunidad. is_nc conserva los registros históricos sin nota."""
     __tablename__ = "technical_ra_marks"
     id = db.Column(db.Integer, primary_key=True)
     ra_id = db.Column(db.Integer, db.ForeignKey("technical_ra.id"), nullable=False)

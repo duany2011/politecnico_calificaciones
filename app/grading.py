@@ -320,61 +320,71 @@ def delete_component(component_id):
 
 # --- Evaluación técnico-profesional por resultados de aprendizaje (RA) ---
 
-def ra_completed(ra, marks, upto_period=4):
-    """Primer intento completado. Las casillas NC no aportan puntos."""
+def ra_recovery_available(score, maximum):
+    return score is not None and score * 10 < maximum * 7
+
+
+def ra_result(ra, marks, upto_period=4):
+    """Primer intento aprobado o última nota registrada hasta el período indicado."""
+    result = None
     for mark in sorted(marks, key=lambda item: item.attempt):
         if mark.period_number <= upto_period and mark.score is not None:
-            if Decimal(mark.score) >= Decimal(ra.maximum) * Decimal("0.70"):
-                return int(mark.score)
-    return None
+            result = mark.score
+            if not ra_recovery_available(result, ra.maximum):
+                break
+    return result
 
 
 def ra_visible(ra, marks, upto_period=4):
-    """Valor para boletín: nota/valor, NC o vacío (nunca anticipa períodos)."""
-    eligible = [m for m in marks if m.period_number <= upto_period]
-    completed = ra_completed(ra, eligible, upto_period)
-    if completed is not None:
-        return f"{completed}/{ra.maximum}"
-    return "NC" if any(m.is_nc for m in eligible) else ""
+    score = ra_result(ra, marks, upto_period)
+    return f"{score}/{ra.maximum}" if score is not None else ""
 
 
 def technical_total(ras, marks_by_ra, upto_period=4):
     """La suma parcial no implica que el módulo esté aprobado."""
-    achieved = [ra_completed(ra, marks_by_ra.get(ra.id, []), upto_period) for ra in ras]
-    total = sum(n for n in achieved if n is not None)
-    complete = bool(ras) and sum(ra.maximum for ra in ras) == 100 and all(n is not None for n in achieved)
+    results = [(ra_result(ra, marks_by_ra.get(ra.id, []), upto_period), ra.maximum) for ra in ras]
+    recorded_scores = [score for score, _ in results if score is not None]
+    total = sum(recorded_scores) if recorded_scores else None
+    complete = sum(maximum for _, maximum in results) == 100 and all(
+        score is not None and not ra_recovery_available(score, maximum) for score, maximum in results
+    )
     return total, complete, ("RA completados" if complete and total >= 70 else "Pendiente")
 
 
 def parse_technical_mark(raw, maximum):
-    """Solo admite vacío, NC o un entero que alcance el 70 % del RA."""
+    """Admite una nota entera entre cero y el valor del RA, o una casilla vacía."""
     raw = raw.strip()
     if raw == "":
         return None
-    if raw.upper() == "NC":
-        return "NC"
-    if not raw.isascii() or not raw.isdigit():
-        raise ValueError("Escribe una nota entera o NC.")
+    if not raw.isascii() or not raw.isdigit() or len(raw) > 3:
+        raise ValueError("Escribe una nota entera.")
     score = int(raw)
     if not (0 <= score <= maximum):
         raise ValueError(f"La nota debe estar entre 0 y {maximum}.")
-    if Decimal(score) < Decimal(maximum) * Decimal("0.70"):
-        raise ValueError("Debajo del 70 % del RA corresponde registrar NC.")
     return score
 
 
-def validate_technical_sequence(sequence, periods):
-    """Las oportunidades siguientes requieren NC en todas las anteriores."""
-    for index, value in enumerate(sequence):
-        if value is None:
-            if any(later is not None for later in sequence[index + 1:]):
-                raise ValueError("Las oportunidades deben registrarse en orden.")
+def validate_technical_sequence(previous_scores, scores, periods, maximum, chosen_period):
+    for index in range(1, 4):
+        changed = scores[index] != previous_scores[index]
+        previous_changed = scores[index - 1] != previous_scores[index - 1]
+        if not (changed or previous_changed):
+            # Un registro histórico puede tener una nota posterior sin nota numérica previa.
             continue
-        if index > 0 and sequence[index - 1] != "NC":
-            raise ValueError("Solo se abre otra oportunidad cuando la anterior es NC.")
+        available = ra_recovery_available(scores[index - 1], maximum)
+        if scores[index] is None:
+            if changed and not (available or ra_recovery_available(previous_scores[index - 1], maximum)):
+                raise ValueError("La recuperación está bloqueada. Registra primero la nota anterior.")
+            if changed and index == 3 and chosen_period != 4:
+                raise ValueError("La evaluación especial se modifica en el cuarto período.")
+            continue
+        if not available:
+            if previous_changed and not changed:
+                raise ValueError("Borra primero la recuperación posterior para cambiar la nota anterior.")
+            raise ValueError("Para registrar una recuperación, la nota anterior debe ser inferior al 70 % del RA.")
         if index == 3 and periods[index] != 4:
             raise ValueError("La evaluación especial se registra en el cuarto período.")
-        if index > 0 and periods[index] < periods[index - 1]:
+        if periods[index] < periods[index - 1]:
             raise ValueError("El período de una recuperación no puede ser anterior al previo.")
 
 
@@ -385,6 +395,13 @@ def technical_sheet(assignment_id):
     if assignment.course.kind != "technical":
         abort(404)
     url = url_for("grading.technical_sheet", assignment_id=assignment.id)
+    if request.method == "POST":
+        # Serializa las escrituras de esta hoja antes de leer la cadena de oportunidades.
+        connection = db.session.connection()
+        if connection.dialect.name == "sqlite":
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+        else:
+            db.session.query(TeachingAssignment.id).filter_by(id=assignment.id).with_for_update().one()
     ras = (db.session.query(TechnicalRA).filter_by(assignment_id=assignment.id)
            .order_by(TechnicalRA.number).all())
     enrollments = (db.session.query(Enrollment)
@@ -455,43 +472,44 @@ def technical_sheet(assignment_id):
         try:
             for enrollment in enrollments:
                 for ra in ras:
-                    sequence, periods = [], []
+                    previous_scores, sequence, periods = [], [], []
                     for attempt in range(1, 5):
                         key = f"ra_{enrollment.id}_{ra.id}_{attempt}"
                         old = lookup.get((enrollment.id, ra.id, attempt))
                         # El valor no modificado conserva el período original.
-                        old_value = ("NC" if old.is_nc else int(old.score)) if old else None
+                        old_value = old.score if old else None
                         # Campos omitidos por una solicitud parcial no borran notas.
                         new_value = (parse_technical_mark(request.form[key], ra.maximum)
                                      if key in request.form else old_value)
                         new_period = old.period_number if old and new_value == old_value else chosen_period
+                        previous_scores.append(old_value)
                         sequence.append(new_value)
                         periods.append(new_period)
                         if old_value != new_value:
                             changes.append((enrollment, ra, attempt, old, old_value, new_value, new_period))
-                    validate_technical_sequence(sequence, periods)
+                    validate_technical_sequence(previous_scores, sequence, periods, ra.maximum, chosen_period)
         except ValueError as exc:
             flash(f"Revisa las notas: {exc}", "danger")
             return redirect(url)
         try:
             for enrollment, ra, attempt, old, old_value, new_value, new_period in changes:
                 before_period = old.period_number if old else None
+                before_value = "NC" if old and old.is_nc else old_value
                 if new_value is None:
                     db.session.delete(old)
                 elif old is None:
                     db.session.add(TechnicalRAMark(
                         ra_id=ra.id, enrollment_id=enrollment.id, attempt=attempt,
                         period_number=new_period,
-                        score=new_value if isinstance(new_value, int) else None,
-                        is_nc=new_value == "NC", updated_by_id=current_user.id))
+                        score=new_value, updated_by_id=current_user.id))
                 else:
-                    old.score = new_value if isinstance(new_value, int) else None
-                    old.is_nc = new_value == "NC"
+                    old.score = new_value
+                    old.is_nc = False
                     old.period_number = new_period
                     old.updated_by_id = current_user.id
                 db.session.add(TechnicalRAMarkAudit(
                     ra_id=ra.id, enrollment_id=enrollment.id, attempt=attempt,
-                    old_value=str(old_value) if old_value is not None else None,
+                    old_value=str(before_value) if before_value is not None else None,
                     new_value=str(new_value) if new_value is not None else None,
                     old_period=before_period,
                     new_period=new_period if new_value is not None else None,
@@ -515,6 +533,7 @@ def technical_sheet(assignment_id):
     return render_template(
         "grading/technical.html", assignment=assignment, ras=ras, rows=rows,
         lookup=lookup, has_marks=has_marks, total_weight=sum(ra.maximum for ra in ras),
+        recovery_available=ra_recovery_available,
     )
 
 
@@ -755,7 +774,7 @@ def report_section(section_id):
                 upto_period=period)
             modules.append({
                 "name": assignment.course.name, "values": vals,
-                "total": (f"{total}/100" + ("" if complete else " (parcial)")) if total else "",
+                "total": (f"{total}/100" + ("" if complete else " (parcial)")) if total is not None else "",
                 "status": status if ras else "RA sin configurar",
             })
         # ORDEN_FILAS_BOLETIN_TERCERO_V2
