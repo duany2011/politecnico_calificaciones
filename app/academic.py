@@ -6,7 +6,7 @@ from wtforms import StringField, SelectField, IntegerField, SubmitField
 from wtforms.validators import DataRequired, Length, NumberRange, Optional
 from sqlalchemy.exc import IntegrityError
 from app import db
-from app.models import READ_ONLY_ROLES
+from app.models import ADMINISTRATIVE_ROLES, READ_ONLY_ROLES
 from app.models import (User, SchoolYear, Grade, Section, Course, StudentProfile,
                         TeacherProfile, Enrollment, TeachingAssignment, SchoolYearDirector, SectionHomeroomTeacher)
 
@@ -16,7 +16,7 @@ def managers_only(fn):
     @wraps(fn)
     @login_required
     def wrapped(*args, **kwargs):
-        if current_user.role not in ("admin", "staff", "director", "academic_secretary"):
+        if current_user.role not in ADMINISTRATIVE_ROLES:
             allowed_view = (
                 current_user.role in READ_ONLY_ROLES
                 and request.method in ("GET", "HEAD")

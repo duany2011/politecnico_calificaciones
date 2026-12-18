@@ -1,6 +1,6 @@
 /* PWA v1: solo se guardan recursos PÚBLICOS. Nunca caché de calificaciones,
    pantallas de usuarios, sesión, API, fotos personales ni respuestas de formularios. */
-const CACHE_NAME = "plinio-publico-v1";
+const CACHE_NAME = "plinio-publico-v2";
 const PUBLIC_ASSETS = [
   "/static/css/style.css",
   "/static/img/logo_institucional.png",

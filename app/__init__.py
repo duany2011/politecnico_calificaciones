@@ -31,7 +31,7 @@ def create_app(test_config=None):
     login_manager.login_view = "auth.login"
     login_manager.login_message = "Inicia sesión para continuar."
 
-    from app.models import User, READ_ONLY_ROLES
+    from app.models import ADMINISTRATIVE_ROLES, User, READ_ONLY_ROLES
     from app.auth import auth_bp
     from app.main import main_bp
     app.register_blueprint(auth_bp)
@@ -112,10 +112,12 @@ def create_app(test_config=None):
         return {"teacher_has_official_section": False}
 
     @app.context_processor
-    def expose_readonly_mode():
-        return {"readonly_mode": bool(
-            current_user.is_authenticated and current_user.role in READ_ONLY_ROLES
-        )}
+    def expose_role_modes():
+        role = current_user.role if current_user.is_authenticated else None
+        return {
+            "readonly_mode": role in READ_ONLY_ROLES,
+            "administrative_view": role in ADMINISTRATIVE_ROLES,
+        }
 
     @app.cli.command("init-audit-log")
     def init_audit_log():

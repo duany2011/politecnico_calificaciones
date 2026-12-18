@@ -30,8 +30,12 @@
     </div>
   </div>
 </header>
-<main class="container py-5 app-main">
-{% if current_user.is_authenticated and (current_user.role in ("admin", "staff", "teacher", "director", "academic_secretary") or readonly_mode) %}<nav class="mb-4 app-quick-nav" aria-label="Accesos rápidos"><a class="btn btn-outline-primary btn-sm" href="{{ url_for('academic.index') }}">Gestión académica</a> <a class="btn btn-outline-primary btn-sm" href="{{ url_for('grading.index') }}">Calificaciones</a> {% if current_user.role != "teacher" or teacher_has_official_section %}<a class="btn btn-outline-primary btn-sm" href="{{ url_for('grading.reports') }}">Reportes y boletines</a>{% endif %}</nav>{% endif %}
+{% if administrative_view %}
+  {% include "_administrative_nav.html" %}
+  <script src="{{ url_for('static', filename='js/administration.js') }}" defer></script>
+{% endif %}
+<main class="container {{ 'py-4' if administrative_view else 'py-5' }} app-main">
+{% if current_user.is_authenticated and (current_user.role == "teacher" or readonly_mode) %}<nav class="mb-4 app-quick-nav" aria-label="Accesos rápidos"><a class="btn btn-outline-primary btn-sm" href="{{ url_for('academic.index') }}">Gestión académica</a> <a class="btn btn-outline-primary btn-sm" href="{{ url_for('grading.index') }}">Calificaciones</a> {% if current_user.role != "teacher" or teacher_has_official_section %}<a class="btn btn-outline-primary btn-sm" href="{{ url_for('grading.reports') }}">Reportes y boletines</a>{% endif %}</nav>{% endif %}
 {% if current_user.is_authenticated and current_user.role == "guardian" %}
 <nav class="mb-4"><a class="btn btn-outline-primary btn-sm" href="{{ url_for('guardian.index') }}">Mis hijos y sus calificaciones</a></nav>
 {% endif %}

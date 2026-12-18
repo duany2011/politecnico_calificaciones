@@ -2,9 +2,10 @@
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from functools import wraps
 
-from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
+from flask import Blueprint, abort, flash, has_request_context, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import joinedload
 
 from app import db
 from app.grade_columns import (
@@ -15,7 +16,7 @@ from app.models import (
     Course, Enrollment, EvaluationComponent, GradeAudit, GradeEntry, Section,
     TeacherProfile, TeachingAssignment, OfficialGrade, OfficialGradeAudit,
     TechnicalRA, TechnicalRAMark, TechnicalRAMarkAudit,
-    SchoolYearDirector, SectionHomeroomTeacher, READ_ONLY_ROLES,
+    SchoolYearDirector, SectionHomeroomTeacher, READ_ONLY_ROLES, ADMINISTRATIVE_ROLES,
 )
 
 from app.report_order import ordenar_filas_boletin
@@ -56,7 +57,7 @@ def grades_access(fn):
     @wraps(fn)
     @login_required
     def wrapped(*args, **kwargs):
-        if current_user.role not in ("admin", "staff", "teacher", "director", "academic_secretary"):
+        if current_user.role != "teacher" and current_user.role not in ADMINISTRATIVE_ROLES:
             if not (current_user.role in READ_ONLY_ROLES and request.method in ("GET", "HEAD")):
                 abort(403)
         return fn(*args, **kwargs)
@@ -122,13 +123,59 @@ def calculate_average(components, entries):
             / Decimal(100)).quantize(Decimal("0.01"))
 
 
+ASSIGNMENT_SHEETS = {"grading.sheet", "grading.official_sheet", "grading.technical_sheet"}
+
+
+def assignment_filters():
+    filters = {}
+    for key in ("section_id", "course_id"):
+        value = request.args.get(key, type=int)
+        if value is not None and 0 < value <= 2147483647:
+            filters[key] = value
+    return filters
+
+
+@grading_bp.url_defaults
+def keep_assignment_filters(endpoint, values):
+    """Conservar la selección al abrir, guardar y volver desde una hoja."""
+    if not has_request_context() or request.endpoint not in ASSIGNMENT_SHEETS | {"grading.index"}:
+        return
+    if endpoint not in ASSIGNMENT_SHEETS and not (
+        endpoint == "grading.index" and request.endpoint in ASSIGNMENT_SHEETS
+    ):
+        return
+    if current_user.is_authenticated and current_user.role in ADMINISTRATIVE_ROLES:
+        for key, value in assignment_filters().items():
+            values.setdefault(key, value)
+
+
 @grading_bp.route("/")
 @grades_access
 def index():
-    q = db.session.query(TeachingAssignment).order_by(TeachingAssignment.id.desc())
+    q = db.session.query(TeachingAssignment).options(
+        joinedload(TeachingAssignment.course),
+        joinedload(TeachingAssignment.section).joinedload(Section.grade),
+        joinedload(TeachingAssignment.section).joinedload(Section.year),
+        joinedload(TeachingAssignment.teacher).joinedload(TeacherProfile.user),
+    ).order_by(TeachingAssignment.id.desc())
     if current_user.role == "teacher":
         profile = db.session.query(TeacherProfile).filter_by(user_id=current_user.id).first()
         q = q.filter_by(teacher_id=profile.id if profile else -1)
+    if current_user.role in ADMINISTRATIVE_ROLES:
+        filters = assignment_filters()
+        pairs = (db.session.query(Section, Course).select_from(TeachingAssignment)
+                 .join(TeachingAssignment.section).join(TeachingAssignment.course)
+                 .options(joinedload(Section.grade), joinedload(Section.year))
+                 .distinct().order_by(Course.name, Course.code))
+        section_courses, courses = {}, {}
+        for section, course in pairs:
+            section_courses.setdefault(section, []).append(course.id)
+            courses[course.id] = course
+        sections = sorted(section_courses, key=lambda s: (s.grade.name, s.name, s.year.name))
+        return render_template(
+            "grading/index.html", assignments=q.filter_by(**filters).all(),
+            filters=filters, sections=sections, courses=courses.values(), section_courses=section_courses,
+        )
     return render_template("grading/index.html", assignments=q.all())
 
 

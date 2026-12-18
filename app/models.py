@@ -4,6 +4,7 @@ from app import db
 
 ROLES = ("admin", "staff", "teacher", "student", "psychologist", "coordinator", "liaison", "director", "academic_secretary", "guardian")
 READ_ONLY_ROLES = ("psychologist", "coordinator", "liaison")
+ADMINISTRATIVE_ROLES = ("admin", "staff", "director", "academic_secretary")
 
 
 class User(UserMixin, db.Model):

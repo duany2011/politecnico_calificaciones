@@ -2,6 +2,7 @@
 {% block title %}Panel principal{% endblock %}
 {% block content %}
 <div class="row g-4">
+  {% if not administrative_view %}
   <aside class="col-12 col-lg-3">
     <nav class="card border-0 shadow-sm rounded-4 p-3" aria-label="Menú principal">
       <strong class="mb-3">Navegación</strong>
@@ -12,21 +13,17 @@
       <a class="btn btn-outline-primary text-start mb-2" href="{{ url_for('people.list_people', kind='teachers') }}">Maestros</a>
       <a class="btn btn-outline-primary text-start mb-2" href="{{ url_for('grading.reports') }}">Reportes y boletines</a>
       {% endif %}
-      {% if current_user.role == 'admin' %}
-      <a class="btn btn-outline-primary text-start mb-2" href="{{ url_for('admin.users') }}">Administrar usuarios</a>
-      <a class="btn btn-outline-primary text-start mb-2" href="{{ url_for('admin.grade_columns') }}">Control de calificaciones</a>
-      <a class="btn btn-outline-primary text-start mb-2" href="{{ url_for('audit.index') }}">Bitácora de modificaciones</a>
-      {% endif %}
       {% if current_user.role == 'guardian' %}
       <a class="btn btn-outline-primary text-start mb-2" href="{{ url_for('guardian.index') }}">Mis hijos y sus calificaciones</a>
       {% endif %}
       {% if current_user.role == 'student' %}
       <a class="btn btn-outline-primary text-start mb-2" href="{{ url_for('student_portal.my_grades') }}">Mis calificaciones</a>
       {% endif %}
-      {% if (current_user.role in ("admin", "staff", "teacher", "director", "academic_secretary") or readonly_mode) %}<a class="btn btn-outline-primary text-start mb-2" href="{{ url_for('grading.index') }}">Registro de calificaciones</a>{% endif %}
+      {% if current_user.role == 'teacher' or readonly_mode %}<a class="btn btn-outline-primary text-start mb-2" href="{{ url_for('grading.index') }}">Registro de calificaciones</a>{% endif %}
     </nav>
   </aside>
-  <section class="col-12 col-lg-9">
+  {% endif %}
+  <section class="col-12{% if not administrative_view %} col-lg-9{% endif %}">
     <div class="card border-0 shadow-sm rounded-4 p-4">
       <div class="d-flex justify-content-between align-items-start gap-2 flex-wrap">
         <div><h1 class="h3">Panel principal</h1><p class="text-muted">Bienvenido, {{ current_user.full_name }}.</p></div>

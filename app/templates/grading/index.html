@@ -2,12 +2,48 @@
 {% block title %}Calificaciones{% endblock %}
 {% block content %}
 <h1 class="h3">Registro de calificaciones</h1>
+{% if administrative_view %}
+<form class="assignment-filters" method="get" action="{{ url_for('grading.index') }}">
+  <div>
+    <label class="form-label" for="filter-section">Curso y sección</label>
+    <select class="form-select" id="filter-section" name="section_id">
+      <option value="">Todos los cursos</option>
+      {% for section in sections %}
+      <option value="{{ section.id }}" data-courses="{{ section_courses[section]|join(' ') }}"
+              {% if filters.get('section_id') == section.id %}selected{% endif %}>{{ section.display_name }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div>
+    <label class="form-label" for="filter-course">Asignatura o módulo</label>
+    <select class="form-select" id="filter-course" name="course_id">
+      <option value="">Todas las asignaturas</option>
+      {% for course in courses %}
+      <option value="{{ course.id }}" {% if filters.get('course_id') == course.id %}selected{% endif %}>{{ course.name }} · {{ course.code }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="d-flex gap-2">
+    <button class="btn btn-primary" type="submit">Filtrar</button>
+    <a href="{{ url_for('grading.index') }}" class="btn btn-outline-secondary">Limpiar</a>
+  </div>
+</form>
+<div class="assignment-count">{{ assignments|length }} {{ 'asignación' if assignments|length == 1 else 'asignaciones' }}</div>
+{% else %}
 <p class="text-muted">Selecciona una asignación docente para registrar notas.</p>
-<div class="list-group">
+{% endif %}
+<div class="list-group{% if administrative_view %} assignment-results{% endif %}">
 {% for a in assignments %}
 <div class="list-group-item">
+{% if administrative_view %}
+<div>
+  <strong>{{ a.course.name }}</strong> <span class="small text-muted">· {{ a.course.code }}</span>
+  <div class="small mt-1">{{ a.section.display_name }} · {{ a.teacher.user.full_name }}</div>
+</div>
+{% else %}
 <strong>{{ a.course.name }}</strong> · {{ a.section.display_name }} · {{ a.teacher.user.full_name }}
-<div class="mt-2">
+{% endif %}
+<div{% if not administrative_view %} class="mt-2"{% endif %}>
 {% set grade_name = a.section.grade.name|lower %}
 {% if a.course.kind == 'technical' %}
 <a class="btn btn-primary btn-sm" href="{{ url_for('grading.technical_sheet', assignment_id=a.id) }}">Registro de RA (módulo formativo)</a>
@@ -17,6 +53,10 @@
 <a class="btn btn-outline-primary btn-sm" href="{{ url_for('grading.sheet', assignment_id=a.id) }}">Abrir hoja de notas</a>
 {% endif %}
 </div></div>
-{% else %}<p>No tienes asignaciones disponibles.</p>{% endfor %}
+{% else %}
+  {% if administrative_view and filters %}
+  <p class="list-group-item">No hay asignaciones que coincidan con los filtros. <a href="{{ url_for('grading.index') }}">Ver todas las asignaciones</a></p>
+  {% else %}<p>No tienes asignaciones disponibles.</p>{% endif %}
+{% endfor %}
 </div>
 {% endblock %}
